@@ -1,0 +1,19 @@
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: ml-platform
+servers: 1
+agents: 0
+kubeAPI:
+  hostIP: "127.0.0.1"
+  hostPort: "6550"
+options:
+  k3d:
+    wait: true
+    timeout: "240s"
+    disableLoadbalancer: true
+  k3s:
+    extraArgs:
+      # Left out to save memory on an 8 GB laptop
+      - arg: --disable=traefik,servicelb,metrics-server
+        nodeFilters: ["server:0"]
