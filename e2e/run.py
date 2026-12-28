@@ -6,6 +6,7 @@
 4. drills    kill the live pod; try to run images that break the rules
 """
 import json
+import math
 import os
 import subprocess
 import sys
@@ -19,7 +20,8 @@ out: dict = {"timeline": [], "samples": []}
 
 
 def sh(*args: str, check: bool = True, stdin: str | None = None) -> str:
-    r = subprocess.run(args, capture_output=True, text=True, input=stdin, timeout=600)
+    r = subprocess.run(args, capture_output=True, text=True, input=stdin, timeout=600,
+                       check=False)
     if check and r.returncode:
         raise RuntimeError(f"{' '.join(args)[:200]}\n{r.stderr[-1500:]}")
     return r.stdout.strip() if check else (r.stdout + r.stderr).strip()
@@ -43,7 +45,7 @@ def prom(expr: str) -> float | None:
         value = float(result[0]["value"][1]) if result else None
     except (RuntimeError, ValueError, KeyError):
         return None
-    return None if value is None or value != value else value
+    return None if value is None or math.isnan(value) else value
 
 
 def recall(version: str) -> float | None:
