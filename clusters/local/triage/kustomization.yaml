@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: triage
+resources: [service.yaml, rollout.yaml, analysis.yaml, replay.yaml, workflows.yaml]
+configurations: [kustomize-config.yaml]
+images:
+  - name: ghcr.io/vedant-47/triage-serving
+    newTag: none
+  - name: ghcr.io/vedant-47/triage-jobs
+    newTag: none
+configMapGenerator:
+  - {name: model-version, envs: [model-version.env]}
+generatorOptions: {disableNameSuffixHash: true}
+# The model version lives in one file, which the self-healing loop commits to
+replacements:
+  - source: {kind: ConfigMap, name: model-version, fieldPath: data.MODEL_VERSION}
+    targets:
+      - select: {kind: Rollout, name: triage}
+        fieldPaths:
+          - metadata.labels.model-version
+          - "spec.template.spec.containers.[name=triage].env.[name=MODEL_VERSION].value"
+      - select: {kind: CronWorkflow, name: self-heal}
+        fieldPaths: ["spec.workflowSpec.arguments.parameters.[name=version].value"]

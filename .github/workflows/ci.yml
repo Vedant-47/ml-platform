@@ -1,0 +1,91 @@
+name: ci
+on:
+  push:
+    branches: [main]
+    paths: ["models/**", "serving/**", "pipelines/Dockerfile", "pipelines/release.sh", ".github/workflows/ci.yml"]
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: {BENTOML_DO_NOT_TRACK: "True"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Training code
+        working-directory: models/triage
+        run: |
+          uv sync --frozen
+          uv run ruff check . ../../serving/service.py
+          uv run pytest -q
+      - name: Serving code
+        working-directory: serving
+        run: |
+          uv venv --python 3.12
+          uv pip install -r requirements.txt pytest
+          PYTHONPATH=.:../models/triage .venv/bin/python -m pytest -q
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions: {contents: read, packages: write, id-token: write}
+    strategy:
+      matrix:
+        include:
+          - {name: triage-serving, file: serving/Dockerfile}
+          - {name: triage-jobs, file: pipelines/Dockerfile}
+    env:
+      IMAGE: ghcr.io/vedant-47/${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          load: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+      - name: Scan for known vulnerabilities
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/aquasecurity/trivy:0.77.0 \
+            image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 "$IMAGE:$GITHUB_SHA"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.event_name == 'push'
+      - name: Push, then sign (only scanned images get a signature)
+        if: github.event_name == 'push'
+        run: |
+          docker push "$IMAGE:$GITHUB_SHA"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")"
+          cosign sign --yes "$digest"
+  release:
+    needs: image
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: main}
+      - name: Put the new image version in git, for ArgoCD to deploy
+        run: |
+          sed -i -E "s/(newTag: ).*/\1$GITHUB_SHA/" clusters/local/triage/kustomization.yaml
+          git config user.name ml-platform-ci
+          git config user.email ci@ml-platform.invalid
+          git commit -am "Deploy images ${GITHUB_SHA::7}" || exit 0
+          git pull --rebase && git push

@@ -1,0 +1,33 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: grafana, namespace: argocd}
+spec:
+  project: default
+  source:
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: grafana
+    targetRevision: 15.7.0
+    helm:
+      releaseName: grafana
+      valuesObject:
+        admin: {existingSecret: grafana-admin, userKey: user, passwordKey: password}
+        testFramework: {enabled: false}
+        grafana.ini:
+          analytics: {reporting_enabled: false, check_for_updates: false}
+        resources: {requests: {cpu: 10m, memory: 96Mi}, limits: {memory: 256Mi}}
+        datasources:
+          datasources.yaml:
+            apiVersion: 1
+            datasources:
+              - {name: Prometheus, uid: prometheus, type: prometheus, url: "http://prometheus-server.monitoring.svc", isDefault: true}
+        dashboardProviders:
+          dashboardproviders.yaml:
+            apiVersion: 1
+            providers:
+              - {name: triage, type: file, options: {path: /var/lib/grafana/dashboards/triage}}
+        dashboardsConfigMaps: {triage: triage-dashboard}
+  destination: {server: https://kubernetes.default.svc, namespace: monitoring}
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    retry: {limit: 10, backoff: {duration: 15s, factor: 2, maxDuration: 3m}}

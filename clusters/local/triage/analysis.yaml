@@ -1,0 +1,44 @@
+# A canary must pass all of these, or Argo Rollouts puts the old version back.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata: {name: triage-health}
+spec:
+  args: [{name: version}, {name: hash}]
+  metrics:
+    - name: catches-attacks
+      count: 3
+      interval: 15s
+      failureLimit: 1
+      successCondition: len(result) > 0 && result[0] >= 0.75
+      failureCondition: len(result) > 0 && result[0] < 0.75
+      inconclusiveLimit: 1
+      provider:
+        prometheus:
+          address: &prom http://prometheus-server.monitoring.svc
+          query: |
+            sum(increase(triage_feedback_total{model_version="{{args.version}}",truth="attack",verdict="likely_real"}[90s]))
+            / sum(increase(triage_feedback_total{model_version="{{args.version}}",truth="attack"}[90s]))
+    - name: false-alarms
+      count: 3
+      interval: 15s
+      failureLimit: 1
+      successCondition: len(result) > 0 && result[0] <= 0.05
+      failureCondition: len(result) > 0 && result[0] > 0.05
+      inconclusiveLimit: 1
+      provider:
+        prometheus:
+          address: *prom
+          query: |
+            (sum(increase(triage_feedback_total{model_version="{{args.version}}",truth="normal",verdict="likely_real"}[90s])) or vector(0))
+            / sum(increase(triage_feedback_total{model_version="{{args.version}}",truth="normal"}[90s]))
+    - name: errors
+      count: 3
+      interval: 15s
+      failureLimit: 1
+      successCondition: len(result) == 0 || result[0] <= 0.02
+      provider:
+        prometheus:
+          address: *prom
+          query: |
+            (sum(increase(bentoml_service_request_total{endpoint="/predict",rollouts_pod_template_hash="{{args.hash}}",http_response_code=~"5.."}[90s])) or vector(0))
+            / sum(increase(bentoml_service_request_total{endpoint="/predict",rollouts_pod_template_hash="{{args.hash}}"}[90s]))

@@ -132,7 +132,7 @@ def main() -> None:
             version = client.create_model_version(
                 MODEL_NAME, f"{run.info.artifact_uri}/model", run.info.run_id
             ).version
-            save_bundle(version, bundle)
+            save_bundle(version, {**bundle, "approved_recall": new["recall"]})
             client.set_registered_model_alias(MODEL_NAME, "candidate", version)
             result["version"] = int(version)
     print(json.dumps(result, indent=2))

@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Service
+metadata: {name: triage-stable}
+spec: {selector: {app: triage}, ports: [{port: 80, targetPort: 3000}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: triage-canary}
+spec: {selector: {app: triage}, ports: [{port: 80, targetPort: 3000}]}
+---
+apiVersion: traefik.io/v1alpha1
+kind: TraefikService
+metadata: {name: triage}
+spec:
+  weighted:
+    services:
+      - {name: triage-stable, port: 80, weight: 100}
+      - {name: triage-canary, port: 80, weight: 0}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata: {name: triage}
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`triage.local`) && Path(`/predict`)
+      services: [{kind: TraefikService, name: triage}]

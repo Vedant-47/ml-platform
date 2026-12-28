@@ -1,0 +1,3 @@
+images:
+  - {path: spec/template/spec/containers/image, kind: Rollout}
+  - {path: spec/templates/container/image, kind: WorkflowTemplate}

@@ -1,0 +1,51 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: triage
+  labels: {model-version: "set-by-kustomize"}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  progressDeadlineSeconds: 300
+  selector: {matchLabels: {app: triage}}
+  strategy:
+    canary:
+      stableService: triage-stable
+      canaryService: triage-canary
+      trafficRouting: {traefik: {weightedTraefikServiceName: triage}}
+      steps:
+        - setWeight: 5
+        - pause: {duration: 90s}
+        - analysis: &check
+            templates: [{templateName: triage-health}]
+            args:
+              - name: version
+                valueFrom: {fieldRef: {fieldPath: "metadata.labels['model-version']"}}
+              - name: hash
+                valueFrom: {podTemplateHashValue: Latest}
+        - setWeight: 25
+        - pause: {duration: 60s}
+        - analysis: *check
+  template:
+    metadata:
+      labels: {app: triage}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "3000", prometheus.io/path: /metrics}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: triage
+          image: ghcr.io/vedant-47/triage-serving
+          ports: [{containerPort: 3000}]
+          env:
+            - {name: MODEL_VERSION, value: "0"}
+            - {name: LOG_TRAFFIC, value: "true"}
+            - {name: MLFLOW_S3_ENDPOINT_URL, value: "http://host.k3d.internal:8333"}
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+          envFrom: [{secretRef: {name: storage}}]
+          readinessProbe: {httpGet: {path: /readyz, port: 3000}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /livez, port: 3000}, initialDelaySeconds: 60, periodSeconds: 15, timeoutSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]

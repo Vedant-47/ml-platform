@@ -1,0 +1,14 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: triage, namespace: argocd}
+spec:
+  project: default
+  source: {repoURL: https://github.com/Vedant-47/ml-platform.git, targetRevision: main, path: clusters/local/triage}
+  destination: {server: https://kubernetes.default.svc, namespace: triage}
+  # Argo Rollouts moves traffic weights itself, so ArgoCD must not put them back
+  ignoreDifferences:
+    - {group: traefik.io, kind: TraefikService, jsonPointers: [/spec/weighted]}
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, RespectIgnoreDifferences=true, SkipDryRunOnMissingResource=true]
+    retry: {limit: 15, backoff: {duration: 15s, factor: 2, maxDuration: 2m}}

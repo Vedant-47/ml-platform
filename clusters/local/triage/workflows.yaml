@@ -1,0 +1,117 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: workflow}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: workflow}
+rules: [{apiGroups: [argoproj.io], resources: [workflowtaskresults], verbs: [create, patch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: workflow}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: workflow}
+subjects: [{kind: ServiceAccount, name: workflow}]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: triage-steps}
+spec:
+  serviceAccountName: workflow
+  entrypoint: train
+  arguments:
+    parameters:
+      - {name: train, value: "0-3"}
+      - {name: val, value: "4-5"}
+      - {name: holdout, value: "6-7"}
+      - {name: champion, value: ""}
+  templates:
+    - name: train
+      inputs:
+        parameters:
+          - {name: train, value: "{{workflow.parameters.train}}"}
+          - {name: val, value: "{{workflow.parameters.val}}"}
+          - {name: holdout, value: "{{workflow.parameters.holdout}}"}
+          - {name: champion, value: "{{workflow.parameters.champion}}"}
+      outputs:
+        parameters: [{name: version, valueFrom: {path: /tmp/version}}, {name: reason, valueFrom: {path: /tmp/reason}}]
+      volumes: [{name: tmp, emptyDir: {}}]
+      container: &job
+        image: ghcr.io/vedant-47/triage-jobs
+        command: [sh, -ec]
+        args:
+          - |
+            python -c "from train import storage; storage().download_file('datasets','triage.parquet','/tmp/triage.parquet')"
+            python train.py --data /tmp/triage.parquet --train "{{inputs.parameters.train}}" --val "{{inputs.parameters.val}}" \
+              --holdout "{{inputs.parameters.holdout}}" --champion "{{inputs.parameters.champion}}" --output /tmp/result.json
+            python -c "import json; r=json.load(open('/tmp/result.json')); open('/tmp/version','w').write(str(r['version'] or 'none')); open('/tmp/reason','w').write(r['reason'])"
+        env: &env
+          - {name: MLFLOW_S3_ENDPOINT_URL, value: "http://host.k3d.internal:8333"}
+          - {name: MLFLOW_TRACKING_URI, value: "http://host.k3d.internal:5000"}
+          - {name: PROMETHEUS_URL, value: "http://prometheus-server.monitoring.svc"}
+          - {name: PUSHGATEWAY_URL, value: "http://prometheus-prometheus-pushgateway.monitoring.svc:9091"}
+          - {name: AWS_DEFAULT_REGION, value: us-east-1}
+        envFrom: [{secretRef: {name: storage}}]
+        resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 1Gi}}
+        volumeMounts: [{name: tmp, mountPath: /tmp}]
+    - name: check
+      inputs: {parameters: [{name: version}]}
+      outputs: {parameters: [{name: decision, valueFrom: {path: /tmp/decision}}]}
+      volumes: [{name: tmp, emptyDir: {}}]
+      container:
+        image: ghcr.io/vedant-47/triage-jobs
+        command: [python]
+        args: [monitor.py, --version, "{{inputs.parameters.version}}"]
+        env: *env
+        envFrom: [{secretRef: {name: storage}}]
+        resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 640Mi}}
+        volumeMounts: [{name: tmp, mountPath: /tmp}]
+    - name: release
+      inputs: {parameters: [{name: version}, {name: reason}]}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: ssh, secret: {secretName: deploy-key}}
+      container:
+        image: ghcr.io/vedant-47/triage-jobs
+        command: [sh, release.sh, "{{inputs.parameters.version}}", "{{inputs.parameters.reason}}"]
+        env: [{name: REPO, value: "git@github.com:Vedant-47/ml-platform.git"}]
+        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+        volumeMounts: [{name: tmp, mountPath: /tmp}, {name: ssh, mountPath: /ssh, readOnly: true}]
+---
+# The self-healing loop. The plan says hourly; every 2 minutes suits the sped-up replay.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: self-heal}
+spec:
+  schedules: ["*/2 * * * *"]
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 30
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  workflowSpec:
+    serviceAccountName: workflow
+    entrypoint: loop
+    activeDeadlineSeconds: 900
+    arguments: {parameters: [{name: version, value: "0"}]}
+    templates:
+      - name: loop
+        steps:
+          - - name: check
+              templateRef: {name: triage-steps, template: check}
+              arguments: {parameters: [{name: version, value: "{{workflow.parameters.version}}"}]}
+          - - name: retrain
+              when: "{{steps.check.outputs.parameters.decision}} == retrain"
+              templateRef: {name: triage-steps, template: train}
+              arguments:
+                parameters:
+                  - {name: train, value: "0-3,8"}
+                  - {name: val, value: "9"}
+                  - {name: holdout, value: "10"}
+                  - {name: champion, value: "{{workflow.parameters.version}}"}
+          - - name: release
+              when: "{{steps.check.outputs.parameters.decision}} == retrain && '{{steps.retrain.outputs.parameters.version}}' != none"
+              templateRef: {name: triage-steps, template: release}
+              arguments:
+                parameters:
+                  - {name: version, value: "{{steps.retrain.outputs.parameters.version}}"}
+                  - {name: reason, value: "Self-healing: {{steps.retrain.outputs.parameters.reason}}"}
