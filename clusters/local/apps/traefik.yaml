@@ -10,7 +10,7 @@ spec:
     helm:
       releaseName: traefik
       valuesObject:
-        service: {type: ClusterIP}
+        service: {spec: {type: ClusterIP}}
         providers: {kubernetesIngress: {enabled: false}}
         ports: {websecure: {expose: {default: false}}}
         resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {memory: 128Mi}}

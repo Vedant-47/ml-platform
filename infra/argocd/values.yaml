@@ -14,6 +14,8 @@ repoServer:
     requests: {cpu: 20m, memory: 96Mi}
     limits: {memory: 384Mi}
 server:
+  # No web page by default, to save memory. Turn on with: kubectl -n argocd scale deploy argocd-server --replicas 1
+  replicas: 0
   resources:
     requests: {cpu: 20m, memory: 64Mi}
     limits: {memory: 192Mi}
@@ -22,6 +24,13 @@ redis:
     requests: {cpu: 10m, memory: 16Mi}
     limits: {memory: 64Mi}
 configs:
+  params:
+    # One chart at a time: rendering several at once starves an 8 GB laptop
+    reposerver.parallelism.limit: 1
+    controller.status.processors: 2
+    controller.operation.processors: 1
+    controller.kubectl.parallelism.limit: 2
+    controller.repo.server.timeout.seconds: 180
   cm:
     # How often ArgoCD checks git for changes
     timeout.reconciliation: 60s
