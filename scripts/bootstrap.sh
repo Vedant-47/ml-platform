@@ -25,4 +25,4 @@ if ! k -n triage get secret deploy-key >/dev/null 2>&1; then
   k -n triage create secret generic deploy-key \
     --from-file=key="$tmp/key" --from-file=known_hosts="$tmp/known_hosts"
 fi
-k apply -f "$root/clusters/local/root.yaml"
+k apply -f "$root/infra/argocd/project.yaml -f clusters/local/root.yaml"

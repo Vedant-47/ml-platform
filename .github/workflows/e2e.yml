@@ -54,7 +54,7 @@ jobs:
           kubectl -n triage create secret generic deploy-key --from-literal=branch="$DEMO_BRANCH" \
             --from-literal=url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
           kubectl -n monitoring create secret generic grafana-admin --from-literal=user=admin --from-literal=password="$(openssl rand -hex 16)"
-          kubectl apply -f clusters/local/optional/kyverno.yaml
+          kubectl apply -f infra/argocd/project.yaml -f clusters/local/optional/kyverno.yaml
           timeout 420 sh -c 'until kubectl -n kyverno rollout status deploy/kyverno-admission-controller --timeout=60s; do sleep 5; done'
           sleep 10; kubectl apply -f clusters/local/policies
           kubectl apply -f clusters/local/optional/grafana.yaml -f clusters/local/root.yaml
