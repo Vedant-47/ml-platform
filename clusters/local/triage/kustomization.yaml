@@ -5,9 +5,9 @@ resources: [service.yaml, rollout.yaml, analysis.yaml, replay.yaml, workflows.ya
 configurations: [kustomize-config.yaml]
 images:
   - name: ghcr.io/vedant-47/triage-serving
-    newTag: none
+    newTag: d07bd9adbdd365f3e08ef67998bbc2b4efa2a99d
   - name: ghcr.io/vedant-47/triage-jobs
-    newTag: none
+    newTag: d07bd9adbdd365f3e08ef67998bbc2b4efa2a99d
 configMapGenerator:
   - {name: model-version, envs: [model-version.env]}
 generatorOptions: {disableNameSuffixHash: true}
