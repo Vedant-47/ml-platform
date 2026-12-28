@@ -8,7 +8,7 @@ applicationSet:
 controller:
   resources:
     requests: {cpu: 50m, memory: 192Mi}
-    limits: {memory: 512Mi}
+    limits: {memory: 1Gi}  # 512Mi was not enough for all the apps
 repoServer:
   resources:
     requests: {cpu: 20m, memory: 96Mi}

@@ -54,13 +54,23 @@ def recall(version: str) -> float | None:
     return prom(f"sum(increase({good})) / sum(increase({f.format(version, '')}))")
 
 
+def phase(r: dict) -> str:
+    """Healthy only when the newest version is fully live and the controller has seen it."""
+    s = r.get("status", {})
+    live = (str(s.get("observedGeneration")) == str(r["metadata"]["generation"])
+            and s.get("stableRS") and s.get("stableRS") == s.get("currentPodHash")
+            and s.get("availableReplicas", 0) >= r["spec"].get("replicas", 1)
+            and not s.get("abort"))
+    return "Healthy" if live else s.get("phase") or "Unknown"
+
+
 def rollout() -> dict:
     r = json.loads(k("-n", "triage", "get", "rollout", "triage", "-o", "json"))
     s = r.get("status", {})
     env = r["spec"]["template"]["spec"]["containers"][0]["env"]
     weights = s.get("canary", {}).get("weights", {}).get("canary", {})
     return {"wanted": next(e["value"] for e in env if e["name"] == "MODEL_VERSION"),
-            "phase": s.get("phase"), "message": s.get("message", ""), "abort": s.get("abort", False),
+            "phase": phase(r), "message": s.get("message", ""), "abort": s.get("abort", False),
             "stable": s.get("stableRS"), "current": s.get("currentPodHash"),
             "weight": weights.get("weight", 0)}
 
@@ -93,6 +103,24 @@ def commit_version(version: str, reason: str) -> None:
     Path("clusters/local/triage/model-version.env").write_text(f"MODEL_VERSION={version}\n")
     sh("git", "commit", "-qam", reason)
     sh("git", "push", "-q", "origin", branch)
+
+
+def ready() -> None:
+    """Every part must be up before the story starts."""
+    shown = 0.0
+
+    def up():
+        nonlocal shown
+        if time.time() - shown > 30:
+            shown = time.time()
+            status = k("-n", "triage", "get", "rollout", "triage", "-o", "jsonpath={.status}", check=False)
+            say(f"waiting, rollout is: {status[:400]}")
+        k("-n", "triage", "get", "cronworkflow", "self-heal")
+        k("-n", "monitoring", "rollout", "status", "deploy/prometheus-server", "--timeout=5s")
+        return rollout()["phase"] == "Healthy" and prom("up") is not None
+
+    wait("the platform to start", up, 8)
+    say("platform is up")
 
 
 def heal() -> None:
@@ -217,13 +245,13 @@ def drills() -> None:
 def main() -> None:
     RESULTS.mkdir(exist_ok=True)
     failed = []
-    for step in (heal, rollback, load, drills):
+    for step in (ready, heal, rollback, load, drills):
         try:
             step()
         except (Exception, SystemExit) as e:  # noqa: BLE001 - record it and keep testing
             failed.append(step.__name__)
             say(f"FAILED {step.__name__}: {type(e).__name__}: {str(e)[:600]}")
-            if step is heal:
+            if step in (ready, heal):
                 break
     checks = {**out.get("drills", {}), "rolled_back": out.get("rollback", {}).get("rolled_back")}
     failed += [n for n, v in checks.items() if v is False]

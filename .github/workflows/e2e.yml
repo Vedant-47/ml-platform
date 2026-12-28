@@ -58,8 +58,6 @@ jobs:
           timeout 420 sh -c 'until kubectl -n kyverno rollout status deploy/kyverno-admission-controller --timeout=60s; do sleep 5; done'
           sleep 10; kubectl apply -f clusters/local/policies
           kubectl apply -f clusters/local/optional/grafana.yaml -f clusters/local/root.yaml
-          timeout 900 sh -c 'until [ "$(kubectl -n triage get rollout triage -o jsonpath={.status.phase} 2>/dev/null)" = Healthy ]; do sleep 10; done'
-          timeout 300 sh -c 'until kubectl -n triage get cronworkflow self-heal && kubectl -n monitoring rollout status deploy/prometheus-server --timeout=60s; do sleep 5; done'
       - name: Run the story
         run: uv run --project models/triage --no-sync python e2e/run.py
       - name: Dashboard picture
@@ -74,7 +72,9 @@ jobs:
           from playwright.sync_api import sync_playwright
           with sync_playwright() as p:
               b = p.chromium.launch(channel="chrome")
-              page = b.new_context(viewport={"width": 1600, "height": 1100}, http_credentials={"username": "admin", "password": sys.argv[1], "send": "always"}).new_page()
+              page = b.new_context(viewport={"width": 1600, "height": 1100}).new_page()
+              r = page.request.post("http://localhost:3001/login", data={"user": "admin", "password": sys.argv[1]})
+              assert r.ok, r.status
               page.goto("http://localhost:3001/d/triage?from=now-50m&to=now&kiosk", timeout=60000)
               page.wait_for_timeout(15000)
               page.screenshot(path="e2e-results/dashboard.png")
@@ -87,6 +87,9 @@ jobs:
           { kubectl get pods -A; kubectl -n argocd get applications; kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name}: {.status.conditions[*].message} {.status.operationState.message}{"\n"}{end}'
             kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -60
             kubectl -n triage get rollout,analysisrun,workflow -o wide
+            kubectl -n triage get rollout triage -o jsonpath='{.status}'; echo
+            kubectl -n argo-rollouts logs deploy/argo-rollouts --tail=40
+            kubectl -n argocd get pods -o jsonpath='{range .items[*]}{.metadata.name} {.status.containerStatuses[*].lastState.terminated.reason}{"\n"}{end}'
             kubectl -n triage get analysisrun -o yaml | grep -E 'message|phase|value:|name:' | tail -80
             for p in $(kubectl -n triage get pods -o name); do echo "== $p"; kubectl -n triage logs $p --all-containers --tail=25; done
             free -m; } 2>&1 | sed -E 's#x-access-token:[^@]+@#x-access-token:***@#g' | tee e2e-results/cluster.txt | tail -150
