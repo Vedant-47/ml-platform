@@ -1,0 +1,22 @@
+# CI signs an image only after its vulnerability scan passes, so "signed" means "scanned".
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata: {name: only-scanned-images}
+spec:
+  validationActions: [Deny]
+  webhookConfiguration: {timeoutSeconds: 30}
+  matchConstraints:
+    namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: triage}}
+    resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}]
+  matchImageReferences: [{glob: "ghcr.io/vedant-47/*"}]
+  attestors:
+    - name: ci
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subject: https://github.com/Vedant-47/ml-platform/.github/workflows/ci.yml@refs/heads/main
+        ctlog: {url: https://rekor.sigstore.dev}
+  validations:
+    - expression: images.containers.map(image, verifyImageSignatures(image, [attestors.ci])).all(n, n > 0)
+      message: "This image was not scanned and signed by the project's CI."
