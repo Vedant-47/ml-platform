@@ -15,6 +15,7 @@ services:
     command: >
       mlflow server --host 0.0.0.0 --port 5000 --workers 1
       --backend-store-uri sqlite:////mlflow/mlflow.db
+      --allowed-hosts "localhost:*,127.0.0.1:*,host.k3d.internal:*"
       --serve-artifacts --artifacts-destination s3://mlflow
     environment:
       AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
