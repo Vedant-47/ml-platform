@@ -1,0 +1,28 @@
+# Trimmed for an 8 GB laptop. Chart: argo/argo-cd 10.20.14
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+controller:
+  resources:
+    requests: {cpu: 50m, memory: 192Mi}
+    limits: {memory: 512Mi}
+repoServer:
+  resources:
+    requests: {cpu: 20m, memory: 96Mi}
+    limits: {memory: 384Mi}
+server:
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 192Mi}
+redis:
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
+configs:
+  cm:
+    # How often ArgoCD checks git for changes
+    timeout.reconciliation: 60s
+    timeout.reconciliation.jitter: 0s
