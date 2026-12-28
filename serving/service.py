@@ -77,7 +77,7 @@ class TrafficLog:
                 )
                 key = f"traffic/{int(time.time())}-v{VERSION}-{uuid.uuid4().hex[:8]}.npz"
                 s3.put_object(Bucket="traffic", Key=key, Body=buffer.getvalue())
-            except Exception as e:  # logging must never take the service down
+            except Exception as e:  # noqa: BLE001 - logging must never take the service down
                 DROPPED.inc(len(batch))
                 print("traffic log failed:", type(e).__name__, flush=True)
             batch, rows, last = [], 0, time.time()
